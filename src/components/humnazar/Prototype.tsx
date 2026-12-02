@@ -37,7 +37,7 @@ import {
   type Anim, type AskOpts, type Ctx, type HearOpts, type HearResult, type Mic, type Mode, type Request, type Say, type ScreenId, type ScreenVoice, type Session, type VoiceState,
 } from "./context";
 import { ArmHint, ConfirmBtn, ListenRow, MicLine, MicStatusLine, useScreenAsk, VoiceRow } from "./voice";
-import { Btn, Camera, Chip, Icon, Notice, StatusCard, Tip, Toggle } from "./ui";
+import { Btn, Camera, Chip, Icon, Notice, StatusCard, Tip } from "./ui";
 
 const IMG: Record<SampleItemId, string> = { spice: spiceImg, medicine: medicineImg, shirt: shirtImg, bill: billImg };
 const VOLUNTEER_SCREENS: ScreenId[] = ["WEL", "A", "VS", "VL", "V1", "V2x", "V3", "V5", "VM", "VT"];
@@ -57,6 +57,8 @@ const initialSession: Session = {
   request: freshRequest(),
   askLater: { photo: null, carried: false },
   askLaterNumber: null,
+  userShowNo: false,
+  volShowNo: false,
 };
 
 /* ---------- Frame ---------- */
@@ -536,10 +538,8 @@ function CallEnded() {
   const isFriend = !!vid && s.friends.includes(vid);
   const [rating, setRating] = useState(0);
   const [reported, setReported] = useState(false);
-  const [showNo, setShowNo] = useState(false);
   const rateAsk = useRef<(() => void) | null>(null);
   const friendAsk = useRef<(() => void) | null>(null);
-  const numberAsk = useRef<(() => void) | null>(null);
   const yesNo = [{ label: t.yesWord, value: "yes" as const }, { label: t.noWord, value: "no" as const }];
   const next = (pre: Say) => reask({ mode: "listen", pre: (x, l) => `${pre(x, l)} ${x.R_q}` });
   const rate = (n: number) => { setRating(n); next((x) => x.R_echoRate(n)); };
@@ -548,7 +548,6 @@ function CallEnded() {
     set((x) => ({ ...x, friends: yes ? (x.friends.includes(vid) ? x.friends : [...x.friends, vid]) : x.friends.filter((f) => f !== vid) }));
     next((x, l) => x.R_echoFriend(vName(vid, l), yes));
   };
-  const setNumber = (yes: boolean) => { setShowNo(yes); next((x) => x.R_echoNumber(yes)); };
   const report = () => { setReported(true); next((x) => x.R_reported); };
   const done = () => go("CD", { reset: [...HOME, "CD"], anim: "fade" });
   return (
@@ -560,16 +559,15 @@ function CallEnded() {
           const c = parseCallEnded(x);
           if (!c) return null;
           if (c.k === "rate") return () => rate(c.n);
-          if (c.k === "number") return () => setNumber(c.show);
+          if (c.k === "number") return null;
           if (c.k === "friend") return () => setFriend(c.yes);
           if (c.k === "report") return () => (reported ? next((y) => y.R_reported) : press("r-report", (y) => y.cf.report, report));
           return () => press("r-done", (y) => y.cf.doneCall, done);
         },
-        // Bare "rate", "friend" or "number" asks that row's question.
+        // Bare "rate" or "friend" asks that row's question.
         cmds: {
           rate: () => rateAsk.current?.(),
           friend: () => friendAsk.current?.(),
-          number: () => numberAsk.current?.(),
         },
       }}
       actions={<ConfirmBtn id="r-done" msg={(x) => x.cf.doneCall} onConfirm={done}>{t.done}</ConfirmBtn>}>
@@ -579,8 +577,6 @@ function CallEnded() {
         choices={[1, 2, 3, 4, 5].map((n) => ({ label: t.R_rateVal(n), value: n }))} />
       <VoiceRow label={t.R_friendLabel(name)} value={isFriend ? t.yesWord : t.noWord} question={(x, l) => x.R_qFriend(vName(vid, l))}
         parse={parseYesNo} onValue={(v) => setFriend(v === "yes")} choices={yesNo} askRef={friendAsk} />
-      <VoiceRow label={t.showNumber} value={showNo ? t.numberShownShort : t.numberHiddenShort} question={(x, l) => x.R_qNumber(vName(vid, l))}
-        parse={parseYesNo} onValue={(v) => setNumber(v === "yes")} choices={yesNo} askRef={numberAsk} />
       {reported ? (
         <div className="hz-fade-in"><Notice v="ok" icon="ck" title={t.R_reported} /></div>
       ) : (
@@ -902,7 +898,7 @@ function SetupVerify() {
 
 function SetupGender() {
   const { t, go, press, armed } = useP();
-  const next = () => go("S5");
+  const next = () => go("SP");
   const options: Gender[] = ["woman", "man", "none"];
   return (
     <Frame title={t.S4_title} cap={(x) => stepSay(x, 4, x.S4_cap)} hideMic
@@ -925,15 +921,63 @@ function SetupGender() {
   );
 }
 
+const MASKED_PHONE = "0300 123 ••••";
+
+/** Step 5: the phone number is never kept, shown or spoken back (fixed sample mask); only hide or show is kept for this session. */
+function SetupPhone() {
+  const { t, set, go, press, reask } = useP();
+  const [phase, setPhase] = useState<"num" | "vis">("num");
+  const [show, setShow] = useState(false);
+  const finish = (v: boolean) => { set((x) => ({ ...x, userShowNo: v })); go("S5"); };
+  // While the number is being heard the status lines are masked; always switched off when leaving.
+  useEffect(() => {
+    setPrivateListening(phase === "num");
+    return () => setPrivateListening(false);
+  }, [phase]);
+  useEffect(() => {
+    if (phase === "vis") reask({ mode: "question", pre: (x) => x.P_saved });
+  }, [phase, reask]);
+
+  const voice: ScreenVoice =
+    phase === "num"
+      ? { q: (x) => x.P_q1, parse: (x) => (parseFreeAnswer(x) ? () => setPhase("vis") : null) }
+      : {
+        q: (x) => x.P_q2,
+        options: (x) => x.P_opts,
+        parse: (x) => {
+          const c = parseShowHide(x);
+          if (!c) return null;
+          const v = c === "show";
+          return () => { setShow(v); press(`ph-${c}`, (y) => y.cf.phoneVis(v), () => finish(v)); };
+        },
+      };
+  return (
+    <Frame title={t.P_title} cap={(x) => (phase === "num" ? `${x.setupStep(5, SETUP_STEPS)}.` : "")} voice={voice}
+      actions={<ConfirmBtn id="ph-next" msg={(x) => x.cf.phoneVis(show)} onConfirm={() => finish(show)} disabled={phase !== "vis"}>{t.S_continue}</ConfirmBtn>}>
+      <StepLine n={5} />
+      <p className="hz-lead">{phase === "num" ? t.P_q1 : t.P_q2}</p>
+      {phase === "vis" && (
+        <>
+          <div className="hz-card">{t.P_numLabel}: <span dir="ltr">{MASKED_PHONE}</span></div>
+          <div className="hz-fade-in"><Notice v="ok" icon="ck" title={t.P_saved} /></div>
+          <div className="hz-card">{show ? t.P_shown : t.P_hidden}</div>
+          <ConfirmBtn id="ph-hide" cls="hz-bt hz-s" msg={(x) => x.cf.phoneVis(false)} onConfirm={() => finish(false)}>{t.P_hideBtn}</ConfirmBtn>
+          <ConfirmBtn id="ph-show" cls="hz-bt hz-s" msg={(x) => x.cf.phoneVis(true)} onConfirm={() => finish(true)}>{t.showNumber}</ConfirmBtn>
+        </>
+      )}
+    </Frame>
+  );
+}
+
 function SetupDone() {
   const { t, go, set, press } = useP();
   // The language chosen in step 1 is already in the session, so Home opens in it.
   const finish = () => { set((x) => ({ ...x, signup: false })); go("B", { reset: HOME, anim: "fade" }); };
   return (
-    <Frame title={t.S5_title} cap={(x) => stepSay(x, 5, x.S5_cap)}
+    <Frame title={t.S5_title} cap={(x) => stepSay(x, 6, x.S5_cap)}
       voice={{ q: (x) => x.S5_q, cmds: { continue: () => press("s5-next", (x) => x.cf.signupDone, finish) } }}
       actions={<ConfirmBtn id="s5-next" msg={(x) => x.cf.signupDone} onConfirm={finish}>{t.S_continue}</ConfirmBtn>}>
-      <StepLine n={5} />
+      <StepLine n={6} />
       <p className="hz-lead">{t.S5_cap} {t.S5_q}</p>
     </Frame>
   );
@@ -1013,12 +1057,10 @@ function VolunteerCall() {
 
 function ThankYou() {
   const { t, go } = useP();
-  const [showNo, setShowNo] = useState(false);
   return (
     <Frame title={t.VT_title} caption={t.VT_cap} actions={<Btn onClick={() => go("A", { reset: ["A"], anim: "back" })}>{t.startOver}</Btn>}>
       <p>{t.VT_p}</p>
       <div className="hz-card"><small>{t.VT_month}</small><div className="hz-ru">{t.VT_helped}</div></div>
-      <Toggle on={showNo} onChange={setShowNo} label={t.showNumber} onText={t.numberShown} offText={t.numberHidden} />
     </Frame>
   );
 }
@@ -1026,9 +1068,11 @@ function ThankYou() {
 const SU_LANGS = ["Urdu", "English", "Punjabi", "Sindhi", "Pashto", "Saraiki", "Balochi"];
 const SU_FREE = ["Morning", "Afternoon", "Evening", "Late night", "Weekends"];
 const SU_RULES = ["No medicine dose advice", "No PINs or OTPs", "No legal or money advice", "No guiding on stairs or roads", "Not for emergencies"];
-type SuStep = { q: string; kind: "text" | "multi" | "single" | "rules"; opts?: string[]; reply?: string };
+type SuStep = { q: string; kind: "text" | "multi" | "single" | "choice" | "rules"; opts?: string[]; reply?: string; mask?: boolean };
 const SU_STEPS: SuStep[] = [
   { q: "What nickname should people see?", kind: "text" },
+  { q: "What phone number should we use to reach you?", kind: "text", mask: true },
+  { q: "Should your number be hidden from the people you help, or shown?", kind: "choice", opts: ["Hide my number (default)", "Show my number"] },
   { q: "Which languages can you help in? Pick all that apply.", kind: "multi", opts: SU_LANGS },
   { q: "When are you usually free?", kind: "multi", opts: SU_FREE },
   { q: "How should we contact you?", kind: "single", opts: ["WhatsApp", "SMS", "App notification"] },
@@ -1039,17 +1083,25 @@ const SU_STEPS: SuStep[] = [
   { q: "Who would you like to help?", kind: "single", opts: ["Anyone", "Women only", "Men only"] },
   { q: "Send me requests?", kind: "single", opts: ["Yes, send me requests"] },
 ];
-const SU_AGE = 4;
+const SU_AGE = 6;
+const SU_VIS = 2;
+/** Last 4 digits hidden: "0300 1234567 (sample)" -> "0300 123 ••••". */
+const maskPhone = (v: string) => {
+  const d = v.replace(/\D/g, "");
+  if (d.length <= 4) return "••••";
+  const h = d.slice(0, -4);
+  return [h.slice(0, 4), h.slice(4), "••••"].filter(Boolean).join(" ");
+};
 const SU_LAST = SU_STEPS.length - 1;
 const toggleIn = (set: (fn: (x: string[]) => string[]) => void, v: string) =>
   set((x) => (x.includes(v) ? x.filter((i) => i !== v) : [...x, v]));
 const rowStyle = { display: "flex", flexWrap: "wrap", gap: 8 } as const;
 
 function VolunteerSignup() {
-  const { t, go } = useP();
+  const { t, go, set } = useP();
   const [step, setStep] = useState(0);
   const [replies, setReplies] = useState<string[]>([]);
-  const [nick, setNick] = useState("Sana (sample)");
+  const [vals, setVals] = useState<Record<number, string>>({ 0: "Sana (sample)", 1: "0300 1234567 (sample)" });
   const [pick, setPick] = useState<string[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
   const goRef = useRef(go);
@@ -1064,11 +1116,19 @@ function VolunteerSignup() {
 
   const answer = (text: string) => {
     if (step === SU_LAST) { go("VL"); return; }
+    if (step === SU_VIS) set((x) => ({ ...x, volShowNo: text.startsWith("Show") }));
     setReplies((r) => [...r, text]);
     setPick([]);
     setStep((n) => n + 1);
   };
   const cur = SU_STEPS[step];
+  const val = vals[step] ?? "";
+  const sendText = () => {
+    const v = val.trim();
+    // The typed phone number is cleared once sent: only the masked bubble remains.
+    if (cur?.mask) setVals((x) => ({ ...x, [step]: "" }));
+    answer(cur?.mask ? maskPhone(v) : v);
+  };
   const showControls = !sorry && !!cur && replies.length === step;
   const mine = { alignSelf: "flex-end", background: "var(--hz-at)", borderEndStartRadius: 16, borderEndEndRadius: 4 } as const;
   const bot = (i: number) => {
@@ -1096,9 +1156,17 @@ function VolunteerSignup() {
         {sorry && <div className="hz-mb" style={{ alignSelf: "flex-start" }}>Sorry, volunteers must be 18 or older.</div>}
         {showControls && cur.kind === "text" && (
           <>
-            <input type="text" aria-label={cur.q} value={nick} onChange={(e) => setNick(e.target.value)}
+            <input type={cur.mask ? "tel" : "text"} aria-label={cur.q} value={val} onChange={(e) => setVals((x) => ({ ...x, [step]: e.target.value }))}
               style={{ boxSizing: "border-box", width: "100%", minHeight: 56, padding: "8px 16px", border: "2px solid var(--hz-n500)", borderRadius: 12, font: "18px/24px var(--font-sans)" }} />
-            <Btn disabled={!nick.trim()} onClick={() => answer(nick.trim())}>Send</Btn>
+            <Btn disabled={!val.trim()} onClick={sendText}>Send</Btn>
+          </>
+        )}
+        {showControls && cur.kind === "choice" && (
+          <>
+            <div role="radiogroup" aria-label={cur.q} style={rowStyle}>
+              {cur.opts?.map((o) => <Chip key={o} on={(pick[0] ?? cur.opts?.[0]) === o} onClick={() => setPick([o])}>{o}</Chip>)}
+            </div>
+            <Btn onClick={() => answer(pick[0] ?? cur.opts?.[0] ?? "")}>Send</Btn>
           </>
         )}
         {showControls && cur.kind === "multi" && (
@@ -1170,7 +1238,7 @@ function VolunteerLimits() {
 }
 
 const SCREENS: Record<ScreenId, () => ReactNode> = {
-  WEL: Welcome, VS: VolunteerSignup, VL: VolunteerLimits, S2: SetupTerms, S3: SetupVerify, S4: SetupGender, S5: SetupDone,
+  WEL: Welcome, VS: VolunteerSignup, VL: VolunteerLimits, S2: SetupTerms, S3: SetupVerify, S4: SetupGender, SP: SetupPhone, S5: SetupDone,
   A: StartScreen, L: ChooseLanguage, B: Home, D: ChooseHelpType, QP: QuickLookPhoto, F: HumanNeeded, Q: QuickLookAnswer,
   G: ChooseHelper, T: BeforeCall, H: Waiting, M: LiveCall, R: CallEnded, CD: RequestComplete,
   W: NoVolunteer, WA: WidenToAnyone, Y: AskLater, YC: AskLaterSent, YR: VoiceReply,
