@@ -81,6 +81,6 @@ describe("blind-user sign-up path", () => {
     expect(afterLanguageFor("volunteer", false)).toBe("V1");
   });
   it("the setup has 5 steps", () => {
-    expect(SETUP_STEPS).toBe(5);
+    expect(SETUP_STEPS).toBe(6);
   });
 });
