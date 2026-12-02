@@ -70,30 +70,30 @@ describe("Welcome", () => {
     click("Log in");
     click("I am a volunteer");
     expect(title()).toBe("Choose language");
-    expect(screen.queryByText(/Step 1 of 5/)).toBeNull();
+    expect(screen.queryByText(/Step 1 of 6/)).toBeNull();
   });
 });
 
 describe("Blind-user sign-up, spoken end to end", () => {
-  it("runs the five steps in English and ends on Home", async () => {
+  it("runs the six steps in English and ends on Home", async () => {
     render(<Prototype />);
     click("Sign up");
     click("I am a blind or low-vision user");
 
     // 1 Language (the existing screen, with the step line)
     expect(title()).toBe("Choose language");
-    expect(screen.getAllByText("Step 1 of 5").length).toBeGreaterThan(0);
-    await waitFor(() => expect(spoken.some((s) => s.startsWith("Step 1 of 5. Choose your language."))).toBe(true));
+    expect(screen.getAllByText("Step 1 of 6").length).toBeGreaterThan(0);
+    await waitFor(() => expect(spoken.some((s) => s.startsWith("Step 1 of 6. Choose your language."))).toBe(true));
     await utter("English");
     await waitFor(() => expect(lastSpoken()).toContain("English selected. Say confirm"));
     await utter("confirm");
 
     // 2 Terms: accept moves on with no extra confirm; "read again" repeats
     await waitFor(() => expect(title()).toBe("Terms and disclaimer"));
-    expect(screen.getByText("Step 2 of 5")).toBeInTheDocument();
+    expect(screen.getByText("Step 2 of 6")).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["What volunteers do", "Emergencies", "Privacy"]);
     await waitFor(() => expect(lastSpoken()).toContain("Say 'I accept' to continue, or 'read again'."));
-    expect(lastSpoken()).toContain("Step 2 of 5. Humnazar connects you with volunteers who describe what they see. They describe; they do not decide for you. Do not use Humnazar in an emergency. Your calls are not recorded.");
+    expect(lastSpoken()).toContain("Step 2 of 6. Humnazar connects you with volunteers who describe what they see. They describe; they do not decide for you. Do not use Humnazar in an emergency. Your calls are not recorded.");
     const before = spoken.length;
     await utter("read again");
     await waitFor(() => expect(spoken.length).toBeGreaterThan(before));
@@ -101,7 +101,7 @@ describe("Blind-user sign-up, spoken end to end", () => {
 
     // 3 Verification: association, then CNIC (masked everywhere), then continue with a confirm
     await waitFor(() => expect(title()).toBe("Verification"));
-    expect(screen.getByText("Step 3 of 5")).toBeInTheDocument();
+    expect(screen.getByText("Step 3 of 6")).toBeInTheDocument();
     await waitFor(() => expect(lastSpoken()).toContain("Say the name of your association. Then say your CNIC number. Your CNIC is never shown to volunteers."));
     await utter("Pakistan Association of the Blind");
     await waitFor(() => expect(lastSpoken()).toBe("Say your CNIC number. Say back to go back."));
@@ -119,15 +119,30 @@ describe("Blind-user sign-up, spoken end to end", () => {
 
     // 4 Gender: "prefer not to say" speaks and shows the matching note
     await waitFor(() => expect(title()).toBe("Gender"));
-    expect(screen.getByText("Step 4 of 5")).toBeInTheDocument();
+    expect(screen.getByText("Step 4 of 6")).toBeInTheDocument();
     await utter("prefer not to say");
     await waitFor(() => expect(lastSpoken()).toContain("You can still use Humnazar. You will only be matched with volunteers who help anyone."));
     expect(screen.getAllByText("You can still use Humnazar. You will only be matched with volunteers who help anyone.").length).toBeGreaterThan(0);
     await utter("confirm");
 
-    // 5 All set, then Home
+    // 5 Phone number: any speech is accepted and masked; then hide or show, then confirm
+    await waitFor(() => expect(title()).toBe("Phone number"));
+    expect(screen.getByText("Step 5 of 6")).toBeInTheDocument();
+    await waitFor(() => expect(lastSpoken()).toContain("Please say your phone number."));
+    await utter("0300 1234567");
+    await waitFor(() => expect(screen.getByText("Number saved (sample)")).toBeInTheDocument());
+    expect(screen.getByText("0300 123 ••••")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/1234567/);
+    await waitFor(() => expect(lastSpoken()).toContain("Should your number be hidden from volunteers, or shown? Say hide or show."));
+    expect(screen.getByText("Number: hidden")).toBeInTheDocument();
+    await utter("show");
+    await waitFor(() => expect(lastSpoken()).toContain("You chose to show your number. Say confirm to continue, or say cancel."));
+    expect(screen.getByText("Number: shown")).toBeInTheDocument();
+    await utter("confirm");
+
+    // 6 All set, then Home
     await waitFor(() => expect(title()).toBe("All set"));
-    expect(screen.getByText("Step 5 of 5")).toBeInTheDocument();
+    expect(screen.getByText("Step 6 of 6")).toBeInTheDocument();
     expect(screen.getByText(/Setup complete\. Humnazar works with TalkBack and VoiceOver.*2 GB of RAM\. Say continue to start\./)).toBeInTheDocument();
     await waitFor(() => expect(lastSpoken()).toContain("Say continue to start."));
     await utter("continue");
@@ -162,12 +177,12 @@ describe("Blind-user sign-up, spoken end to end", () => {
     render(<Prototype />);
     click("Sign up");
     click("I am a blind or low-vision user");
-    await waitFor(() => expect(spoken.some((s) => s.startsWith("مرحلہ 1 از 5۔"))).toBe(true));
+    await waitFor(() => expect(spoken.some((s) => s.startsWith("مرحلہ 1 از 6۔"))).toBe(true));
     await utter("اردو");
     await waitFor(() => expect(lastSpoken()).toContain("اردو منتخب ہو گئی"));
     await utter("تصدیق");
     await waitFor(() => expect(title()).toBe("شرائط اور دستبرداری"));
-    expect(screen.getByText("مرحلہ 2 از 5")).toBeInTheDocument();
+    expect(screen.getByText("مرحلہ 2 از 6")).toBeInTheDocument();
     await waitFor(() => expect(lastSpoken()).toContain('آگے بڑھنے کے لیے "قبول ہے" کہیں، یا "دوبارہ" کہیں۔'));
     await utter("قبول ہے");
     await waitFor(() => expect(title()).toBe("شناخت کی تصدیق"));
@@ -177,6 +192,12 @@ describe("Blind-user sign-up, spoken end to end", () => {
     await utter("تصدیق");
     await waitFor(() => expect(title()).toBe("جنس"));
     await utter("خاتون");
+    await utter("تصدیق");
+    await waitFor(() => expect(title()).toBe("فون نمبر"));
+    await waitFor(() => expect(lastSpoken()).toContain("براہ کرم اپنا فون نمبر بولیں۔"));
+    await utter("صفر تین سو");
+    await waitFor(() => expect(lastSpoken()).toContain('کیا آپ کا نمبر رضاکاروں سے چھپا رہے یا دکھایا جائے؟ "چھپائیں" یا "دکھائیں" کہیں۔'));
+    await utter("چھپائیں");
     await utter("تصدیق");
     await waitFor(() => expect(title()).toBe("سب تیار ہے"));
     await utter("جاری رکھیں");
