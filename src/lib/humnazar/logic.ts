@@ -117,7 +117,7 @@ export function afterStart(signup: boolean, role: Role): "L" | "VS" {
 
 /* ---------- Blind-user sign-up (sample data only, nothing is stored) ---------- */
 export type Gender = "woman" | "man" | "none";
-export const SETUP_STEPS = 5;
+export const SETUP_STEPS = 6;
 /** A CNIC is never shown: every spoken CNIC is displayed as this fixed mask. */
 export const MASKED_CNIC = "•••••-•••••••-•";
 /** How long the app listens for each spoken answer. */
